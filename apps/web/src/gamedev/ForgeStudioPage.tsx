@@ -26,6 +26,7 @@ import { usePreparedConnection } from "../state/session";
 import { SidebarInset } from "../components/ui/sidebar";
 import { fetchGameDevSnapshot, postGameDevLeaseTouch } from "./api";
 import { AssetViewportCanvas } from "./AssetViewportCanvas";
+import { ForgeThreadPanel } from "./ForgeThreadPanel";
 
 type WorkspacePreset = "director" | "vault" | "gaps" | "radar" | "handbook";
 
@@ -106,10 +107,12 @@ export function ForgeStudioPage() {
   const [selectedAssetId, setSelectedAssetId] = useState<string | null>(null);
   const [copiedNotice, setCopiedNotice] = useState(false);
   const [leaseBusy, setLeaseBusy] = useState(false);
+  const [selectedThread, setSelectedThread] = useState<{ id: string; model: string } | null>(null);
 
   const defaultProject =
     projects.find((p) => p.title.toLowerCase().includes("alchemy")) ?? projects[0] ?? null;
   const activeProjectId = selectedProjectId || (defaultProject?.id ?? "");
+  const activeProject = projects.find((p) => p.id === activeProjectId) ?? null;
 
   const loadSnapshot = useStableCallback(
     async (
@@ -200,8 +203,8 @@ export function ForgeStudioPage() {
     const targetPath = selectedAsset.repoPath ?? selectedAsset.studioPath ?? selectedAsset.id;
     await postGameDevLeaseTouch(prepared, {
       ...(activeProjectId ? { projectId: activeProjectId } : {}),
-      threadId: "forge-director-ui",
-      model: "director-cockpit",
+      threadId: selectedThread?.id ?? "forge-director-ui",
+      model: selectedThread?.model ?? "director-cockpit",
       worktree: snapshot.gitBranch,
       path: targetPath,
       assetId: selectedAsset.id,
@@ -775,6 +778,15 @@ export function ForgeStudioPage() {
                 </div>
               </div>
             </section>
+
+            <ForgeThreadPanel
+              project={activeProject}
+              selectedThreadId={selectedThread?.id ?? null}
+              onSelectThread={(thread) =>
+                setSelectedThread({ id: thread.id, model: thread.modelSelection?.model ?? "" })
+              }
+              brief={snapshot ? buildIterationBrief(snapshot, selectedAsset) : null}
+            />
           </div>
         ) : preset === "vault" ? (
           <div className="grid h-full grid-cols-1 gap-3 lg:grid-cols-12">
