@@ -201,3 +201,41 @@ export const GameDevSnapshot = Schema.Struct({
   revisions: Schema.Array(GameVcsRevisionRecord),
 });
 export type GameDevSnapshot = typeof GameDevSnapshot.Type;
+
+/**
+ * A line in `file` containing `contains` raises a plan gap and/or an asset note.
+ * `detail`/`excerpt` default to the matched line.
+ */
+export const ForgeDocSignal = Schema.Struct({
+  file: Schema.String,
+  contains: Schema.String,
+  gap: Schema.optionalKey(
+    Schema.Struct({
+      id: Schema.String,
+      kind: PlanGapKind,
+      title: Schema.String,
+      system: Schema.String,
+      detail: Schema.optionalKey(Schema.String),
+    }),
+  ),
+  note: Schema.optionalKey(
+    Schema.Struct({
+      assetId: Schema.String,
+      severity: AssetMentionSeverity,
+      tag: Schema.String,
+      author: Schema.String,
+      date: Schema.optionalKey(Schema.String),
+      excerpt: Schema.optionalKey(Schema.String),
+    }),
+  ),
+});
+export type ForgeDocSignal = typeof ForgeDocSignal.Type;
+
+/** `<repo>/.gamevcs/forge.json`. Design rules live beside it in `.gamevcs/rules/*.json`. */
+export const ForgeConfig = Schema.Struct({
+  registry: Schema.optionalKey(Schema.String),
+  outcomes: Schema.optionalKey(Schema.String),
+  uiStoryDirs: Schema.optionalKey(Schema.Array(Schema.String)),
+  signals: Schema.optionalKey(Schema.Array(ForgeDocSignal)),
+});
+export type ForgeConfig = typeof ForgeConfig.Type;

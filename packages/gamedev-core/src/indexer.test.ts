@@ -61,10 +61,36 @@ const makeTempWorkspace = Effect.gen(function* () {
     "return function() end\n",
   );
   yield* fs.writeFileString(
-    path.join(dir, "AGENTS.md"),
-    "Render-Prepare / FastCluster Guard\nNano Banana 2\n",
+    path.join(dir, "docs/hyperplan/README.md"),
+    "# Plans\n- The shop banner is built but never mounted.\n",
   );
-  yield* fs.writeFileString(path.join(dir, "docs/GAME_UI.md"), "no AI-made packs\n");
+  yield* fs.makeDirectory(path.join(dir, ".gamevcs/rules"), { recursive: true });
+  yield* fs.writeFileString(
+    path.join(dir, ".gamevcs/forge.json"),
+    JSON.stringify({
+      uiStoryDirs: ["src/ServerStorage/UILab/Stories"],
+      signals: [
+        {
+          file: "docs/hyperplan/README.md",
+          contains: "never mounted",
+          gap: { id: "gap-banner", kind: "built-not-mounted", title: "Shop banner", system: "UI" },
+          note: { assetId: "armor.catalog", severity: "defect", tag: "UNMOUNTED", author: "plan" },
+        },
+      ],
+    }),
+  );
+  yield* fs.writeFileString(
+    path.join(dir, ".gamevcs/rules/ui-kit.json"),
+    JSON.stringify({
+      id: "ui-kit-contrast",
+      version: "v1",
+      title: "UI kit contrast",
+      tier: "cohesion_guideline",
+      appliesTo: ["src/ReplicatedStorage/UI/**"],
+      summary: "Gold labels over dark slate.",
+      sourcePath: "docs/GAME_UI.md",
+    }),
+  );
   return dir;
 });
 
@@ -93,11 +119,24 @@ describe("gamedev-core indexer & GameVCS CAS", () => {
           expect(bought?.storageHome).toBe("local-kit");
           expect(bought?.notes[0]?.severity).toBe("ban");
 
+          expect(snap.planGaps).toEqual([
+            expect.objectContaining({
+              id: "gap-banner-2",
+              detail: "The shop banner is built but never mounted.",
+              sourceLine: 2,
+            }),
+          ]);
+          expect(armor?.notes).toContainEqual(
+            expect.objectContaining({ tag: "UNMOUNTED", date: "README.md", sourceLine: 2 }),
+          );
+
           const uiRules = yield* findRulesForPaths(dir, [
             "src/ReplicatedStorage/UI/Game/Kit/Bag.luau",
           ]);
-          expect(uiRules.some((r) => r.id === "D720-tempered-steel-ui")).toBe(true);
-          expect(uiRules.some((r) => r.id === "perf-render-prepare-guard")).toBe(true);
+          expect(uiRules.map((r) => r.id)).toEqual(["ui-kit-contrast"]);
+          expect(yield* findRulesForPaths(dir, ["src/ServerScriptService/Combat.luau"])).toEqual(
+            [],
+          );
         }),
       ),
     );

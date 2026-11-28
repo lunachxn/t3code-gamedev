@@ -1,9 +1,11 @@
 import {
   ActiveLeaseRecord,
   DesignRuleRecord,
+  ForgeConfig,
   type ActiveWorktreeRecord,
   type AssetMention,
   type AssetStorageHome,
+  type ForgeDocSignal,
   type GameAssetKind,
   type GameAssetRecord,
   type GameDevSnapshot,
@@ -87,6 +89,26 @@ const RawOutcomeRowSchema = Schema.Struct({
 const decodeRegistryFile = Schema.decodeUnknownEffect(Schema.fromJsonString(RawRegistryFileSchema));
 const decodeOutcomeRow = Schema.decodeUnknownEffect(Schema.fromJsonString(RawOutcomeRowSchema));
 const decodeDesignRule = Schema.decodeUnknownEffect(Schema.fromJsonString(DesignRuleRecord));
+const decodeForgeConfig = Schema.decodeUnknownEffect(Schema.fromJsonString(ForgeConfig));
+
+const DEFAULT_REGISTRY = "assets/registry.json";
+
+/** Reads `.gamevcs/forge.json`; a repo without one (or with an invalid one) gets the defaults. */
+const loadForgeConfig = Effect.fn("gamedev.indexer.loadForgeConfig")(function* (
+  workspaceRoot: string,
+) {
+  const path = yield* Path.Path;
+  const raw = yield* safeReadText(path.join(workspaceRoot, ".gamevcs", "forge.json"));
+  if (!raw) return {} satisfies ForgeConfig;
+  return yield* decodeForgeConfig(raw).pipe(Effect.orElseSucceed((): ForgeConfig => ({})));
+});
+
+const signalExcerpt = (line: string) =>
+  line
+    .replace(/^\s*-\s*/, "")
+    .replace(/^\|\s*|\s*\|$/g, "")
+    .trim()
+    .slice(0, 220);
 const decodeLeaseLine = Schema.decodeUnknownEffect(Schema.fromJsonString(ActiveLeaseRecord));
 const encodeLeaseLine = Schema.encodeEffect(Schema.fromJsonString(ActiveLeaseRecord));
 
@@ -174,6 +196,7 @@ interface ScannedSourceIndex {
 
 const scanLuauSources = Effect.fn("gamedev.indexer.scanLuauSources")(function* (
   workspaceRoot: string,
+  uiStoryDirs: ReadonlyArray<string>,
 ) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
@@ -202,7 +225,10 @@ const scanLuauSources = Effect.fn("gamedev.indexer.scanLuauSources")(function* (
         stack.push(full);
       } else if (name.endsWith(".luau") || name.endsWith(".lua")) {
         const relPath = path.relative(workspaceRoot, full).replace(/\\/g, "/");
-        if (name.endsWith(".story.luau") || relPath.includes("/UILab/Stories/")) {
+        if (
+          name.endsWith(".story.luau") ||
+          uiStoryDirs.some((dir) => relPath.startsWith(`${dir.replace(/\/+$/, "")}/`))
+        ) {
           uiStoryCount += 1;
         }
         if (Number(info.value.size) <= 120_000) {
@@ -261,6 +287,7 @@ function inferAssetStatus(raw: RawRegistryAsset, callersCount: number): Lifecycl
 const mineRepoMentionsAndGaps = Effect.fn("gamedev.indexer.mineRepoMentionsAndGaps")(function* (
   workspaceRoot: string,
   notesByAsset: Map<string, Array<AssetMention>>,
+  config: ForgeConfig,
 ) {
   const path = yield* Path.Path;
   const planGaps: Array<PlanGapRecord> = [];
@@ -276,128 +303,47 @@ const mineRepoMentionsAndGaps = Effect.fn("gamedev.indexer.mineRepoMentionsAndGa
     });
   };
 
-  // 1. Mine docs/hyperplan/README.md
-  const hyperReadme = yield* safeReadText(path.join(workspaceRoot, "docs/hyperplan/README.md"));
-  if (hyperReadme) {
-    const lines = hyperReadme.split(/\r?\n/);
-    lines.forEach((line, idx) => {
+  const signalsByFile = new Map<string, Array<ForgeDocSignal>>();
+  for (const signal of config.signals ?? []) {
+    signalsByFile.set(signal.file, [...(signalsByFile.get(signal.file) ?? []), signal]);
+  }
+  for (const [file, signals] of signalsByFile) {
+    const text = yield* safeReadText(path.join(workspaceRoot, file));
+    if (!text) continue;
+    for (const [idx, line] of text.split(/\r?\n/).entries()) {
       const lineNo = idx + 1;
-      if (line.includes("only 4 of the 48 bones")) {
-        pushNote("weapon.models", {
-          severity: "ban",
-          tag: "BONE MISMATCH",
-          author: "Phase 0 Audit",
-          date: "hyperplan",
-          excerpt: line
-            .replace(/^\|\s*|\s*\|$/g, "")
-            .trim()
-            .slice(0, 220),
-          sourcePath: "docs/hyperplan/README.md",
-          sourceLine: lineNo,
-        });
-        planGaps.push({
-          id: `gap-hyper-${lineNo}`,
-          kind: "asset-incomplete",
-          title: "ComponentPlayer Bow/Arrow bone mismatch (4 of 48 bones)",
-          detail:
-            "Arrow model has only 4 of the 48 bones its config expects and shares Equipped offset 2.",
-          sourcePath: "docs/hyperplan/README.md",
-          sourceLine: lineNo,
-          system: "Combat / Ranger",
-        });
+      for (const signal of signals) {
+        if (!line.includes(signal.contains)) continue;
+        if (signal.note) {
+          pushNote(signal.note.assetId, {
+            severity: signal.note.severity,
+            tag: signal.note.tag,
+            author: signal.note.author,
+            date: signal.note.date ?? path.basename(file),
+            excerpt: signal.note.excerpt ?? signalExcerpt(line),
+            sourcePath: file,
+            sourceLine: lineNo,
+          });
+        }
+        if (signal.gap) {
+          planGaps.push({
+            id: `${signal.gap.id}-${lineNo}`,
+            kind: signal.gap.kind,
+            title: signal.gap.title,
+            detail: signal.gap.detail ?? signalExcerpt(line),
+            sourcePath: file,
+            sourceLine: lineNo,
+            system: signal.gap.system,
+          });
+        }
       }
-      if (line.includes("character jitter and camera shift while aiming")) {
-        planGaps.push({
-          id: `gap-aim-${lineNo}`,
-          kind: "unverified",
-          title: "Aimed skills character jitter & camera shift (Plan 61)",
-          detail: "Open combat feel defect tracked in docs/hyperplan/61-aim.md (D39, D41).",
-          sourcePath: "docs/hyperplan/README.md",
-          sourceLine: lineNo,
-          system: "Combat / Aim",
-        });
-      }
-    });
+    }
   }
 
-  // 2. Mine docs/GAME_UI.md
-  const gameUiDoc = yield* safeReadText(path.join(workspaceRoot, "docs/GAME_UI.md"));
-  if (gameUiDoc) {
-    const lines = gameUiDoc.split(/\r?\n/);
-    lines.forEach((line, idx) => {
-      const lineNo = idx + 1;
-      if (line.includes("no AI-made packs")) {
-        pushNote("uiart.runtime", {
-          severity: "ban",
-          tag: "ART LICENSE RULE",
-          author: "Maya · D704/D720",
-          date: "GAME_UI.md",
-          excerpt:
-            "Licensed sources only (CC-BY game-icons.net or bought kits); no AI-made icon packs.",
-          sourcePath: "docs/GAME_UI.md",
-          sourceLine: lineNo,
-        });
-      }
-      if (line.includes("painted icons for the items that still draw a line glyph")) {
-        pushNote("icon.game", {
-          severity: "defect",
-          tag: "ICONS OWED",
-          author: "Plan 137 §1",
-          date: "GAME_UI.md",
-          excerpt:
-            "Items still drawing placeholder line glyphs need painted icons before rolling D720 across all windows.",
-          sourcePath: "docs/GAME_UI.md",
-          sourceLine: lineNo,
-        });
-        planGaps.push({
-          id: `gap-ui-icons-${lineNo}`,
-          kind: "asset-incomplete",
-          title: "Painted item icons owed (Plan 137 §1)",
-          detail: "Replace remaining placeholder line glyphs with painted item icons.",
-          sourcePath: "docs/GAME_UI.md",
-          sourceLine: lineNo,
-          system: "Game UI",
-        });
-      }
-    });
-  }
-
-  // 3. Mine docs/hyperplan/129-hud-overhaul.md
-  const hudDoc = yield* safeReadText(
-    path.join(workspaceRoot, "docs/hyperplan/129-hud-overhaul.md"),
-  );
-  if (hudDoc) {
-    const lines = hudDoc.split(/\r?\n/);
-    lines.forEach((line, idx) => {
-      const lineNo = idx + 1;
-      if (line.includes("Built and approved, never mounted")) {
-        planGaps.push({
-          id: `gap-hud-unmounted-${lineNo}`,
-          kind: "built-not-mounted",
-          title: "Approved HUD pieces built but never mounted (Plan 129)",
-          detail: line.replace(/^-\s*/, "").trim().slice(0, 220),
-          sourcePath: "docs/hyperplan/129-hud-overhaul.md",
-          sourceLine: lineNo,
-          system: "Game UI / HUD",
-        });
-      }
-      if (line.includes("11 subjects have 2–3 competing stories")) {
-        planGaps.push({
-          id: `gap-hud-dupes-${lineNo}`,
-          kind: "built-not-mounted",
-          title: "11 UI subjects have 2–3 competing stories",
-          detail: line.replace(/^-\s*/, "").trim().slice(0, 220),
-          sourcePath: "docs/hyperplan/129-hud-overhaul.md",
-          sourceLine: lineNo,
-          system: "Game UI / Storybook",
-        });
-      }
-    });
-  }
-
-  // 4. Mine docs/agents/outcomes.jsonl
-  const outcomesRaw = yield* safeReadText(path.join(workspaceRoot, "docs/agents/outcomes.jsonl"));
-  if (outcomesRaw) {
+  const outcomesRaw = config.outcomes
+    ? yield* safeReadText(path.join(workspaceRoot, config.outcomes))
+    : null;
+  if (config.outcomes && outcomesRaw) {
     const lines = outcomesRaw.split(/\r?\n/).filter((l) => l.trim().length > 0);
     const tail = lines.slice(-12).toReversed();
     for (const rawLine of tail) {
@@ -420,7 +366,7 @@ const mineRepoMentionsAndGaps = Effect.fn("gamedev.indexer.mineRepoMentionsAndGa
           kind: "unverified",
           title: `Owed follow-up: ${summary.plan}`,
           detail: summary.owed.slice(0, 220),
-          sourcePath: "docs/agents/outcomes.jsonl",
+          sourcePath: config.outcomes,
           system: summary.plan,
         });
       }
@@ -440,7 +386,7 @@ const loadDesignRules = Effect.fn("gamedev.indexer.loadDesignRules")(function* (
   const rulesDir = path.join(workspaceRoot, ".gamevcs", "rules");
   const ruleFiles = yield* fs.readDirectory(rulesDir).pipe(Effect.option);
   if (Option.isSome(ruleFiles)) {
-    for (const file of ruleFiles.value) {
+    for (const file of ruleFiles.value.toSorted()) {
       if (!file.endsWith(".json")) continue;
       const raw = yield* safeReadText(path.join(rulesDir, file));
       if (!raw) continue;
@@ -449,66 +395,6 @@ const loadDesignRules = Effect.fn("gamedev.indexer.loadDesignRules")(function* (
     }
   }
 
-  const agentsDoc = yield* safeReadText(path.join(workspaceRoot, "AGENTS.md"));
-  if (agentsDoc?.includes("Render-Prepare / FastCluster Guard")) {
-    rules.push({
-      id: "perf-render-prepare-guard",
-      version: "2026-11-24",
-      title: "Zero Per-Frame SurfaceAppearance / FastCluster Writes",
-      tier: "floor_blocker",
-      appliesTo: ["src/**/*.luau", "src/StarterPlayer/**", "src/ReplicatedStorage/**"],
-      summary:
-        "Never write SurfaceAppearance properties, BasePart material/shadow/fidelity, or existing BasePart.Size inside frame loops; set once on equip/spawn.",
-      sourcePath: "AGENTS.md",
-      automatedCheck: "lune run scripts/check_render_writes.luau",
-    });
-  }
-  if (agentsDoc?.includes("Nano Banana 2")) {
-    rules.push({
-      id: "tripo-rule-zero-gate",
-      version: "2026-11-25",
-      title: "Tripo 4-View Maya Gate & Allowed Image Models",
-      tier: "floor_blocker",
-      appliesTo: ["assets/**", "tmp/tripo_out/**", "src/ReplicatedStorage/Content/**"],
-      summary:
-        "Images on Tripo come only from Nano Banana 2 or GPT Image 2.5; never run Tripo 3D generation without Maya's explicit yes on 4-sided views.",
-      sourcePath: "AGENTS.md",
-    });
-  }
-  const hasGameUi = yield* fs
-    .exists(path.join(workspaceRoot, "docs/GAME_UI.md"))
-    .pipe(Effect.orElseSucceed(() => false));
-  if (hasGameUi) {
-    rules.push({
-      id: "D720-tempered-steel-ui",
-      version: "v3",
-      title: "D720 Tempered Steel & BDO Contrast (No Vibe-Coded Tells)",
-      tier: "cohesion_guideline",
-      appliesTo: ["src/ReplicatedStorage/UI/**", "src/ServerStorage/UILab/**", "src/StarterGui/**"],
-      summary:
-        "Bronze title strip over flat dark slate body, 2px corner-cut square slot wells, gold labels vs white values; ban rainbow gradients, corner gems, octagons outside minimap, and HTML mocks as spec (D546/D548).",
-      sourcePath: "docs/GAME_UI.md",
-    });
-  }
-  const hasAssetForge = yield* fs
-    .exists(path.join(workspaceRoot, ".agents/skills/asset-forge/SKILL.md"))
-    .pipe(Effect.orElseSucceed(() => false));
-  if (hasAssetForge) {
-    rules.push({
-      id: "r15-armor-10k-clearance",
-      version: "v1",
-      title: "R15 14-Limb Fit, 6-Face Walls, 10k Tri Cap & Collar Clearance",
-      tier: "floor_blocker",
-      appliesTo: [
-        "src/ReplicatedStorage/Content/Armor*",
-        "src/ServerScriptService/World/ArmorRenderer.luau",
-        "assets/reference-body/**",
-      ],
-      summary:
-        "<=10,000 tris per MeshPart, <=1024px PBR maps, 6-face closed limb coverage, standing collar flare R_min >= 0.615 studs above neck.",
-      sourcePath: ".agents/skills/asset-forge/SKILL.md",
-    });
-  }
   return rules;
 });
 
@@ -711,21 +597,22 @@ export const buildGameDevSnapshot = Effect.fn("gamedev.indexer.buildSnapshot")(f
 ) {
   const path = yield* Path.Path;
   const now = yield* DateTime.now;
+  const config = yield* loadForgeConfig(workspaceRoot);
+  const registryPath = config.registry ?? DEFAULT_REGISTRY;
 
   const [branchRes, headRes, luauIndex] = yield* Effect.all(
     [
       runGit(workspaceRoot, ["rev-parse", "--abbrev-ref", "HEAD"]),
       runGit(workspaceRoot, ["rev-parse", "--short", "HEAD"]),
-      scanLuauSources(workspaceRoot),
+      scanLuauSources(workspaceRoot, config.uiStoryDirs ?? []),
     ],
     { concurrency: "unbounded" },
   );
 
-  // Load assets/registry.json
   const assetsDraft: Array<Omit<GameAssetRecord, "notes">> = [];
   const notesByAsset = new Map<string, Array<AssetMention>>();
 
-  const registryRaw = yield* safeReadText(path.join(workspaceRoot, "assets/registry.json"));
+  const registryRaw = yield* safeReadText(path.join(workspaceRoot, registryPath));
   if (registryRaw) {
     const parsed = yield* decodeRegistryFile(registryRaw).pipe(Effect.option);
     if (Option.isSome(parsed)) {
@@ -752,10 +639,10 @@ export const buildGameDevSnapshot = Effect.fn("gamedev.indexer.buildSnapshot")(f
               : lower.includes("retired")
                 ? "MIGRATION"
                 : "REGISTRY NOTE",
-            author: "assets/registry.json",
+            author: registryPath,
             date: "registry",
             excerpt: raw.note,
-            sourcePath: "assets/registry.json",
+            sourcePath: registryPath,
           });
         }
         notesByAsset.set(id, notes);
@@ -784,7 +671,7 @@ export const buildGameDevSnapshot = Effect.fn("gamedev.indexer.buildSnapshot")(f
   const [{ planGaps, recentOutcomes }, rules, { worktrees, clashes }, leases, revisions] =
     yield* Effect.all(
       [
-        mineRepoMentionsAndGaps(workspaceRoot, notesByAsset),
+        mineRepoMentionsAndGaps(workspaceRoot, notesByAsset, config),
         loadDesignRules(workspaceRoot),
         scanWorktreesAndClashes(workspaceRoot),
         readActiveLeases(workspaceRoot),
