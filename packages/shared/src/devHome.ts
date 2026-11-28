@@ -1,5 +1,6 @@
 /** Worktrees use isolated .t3 state; ambient T3CODE_HOME could otherwise select the live userdata database. */
 
+// @effect-diagnostics-next-line nodeBuiltinImport:off -- isOfficialT3Home is a pure check for synchronous desktop startup.
 import * as NodePath from "node:path";
 
 import * as Effect from "effect/Effect";

@@ -239,3 +239,89 @@ export const ForgeConfig = Schema.Struct({
   signals: Schema.optionalKey(Schema.Array(ForgeDocSignal)),
 });
 export type ForgeConfig = typeof ForgeConfig.Type;
+
+const LineageText = Schema.String.check(Schema.isMaxLength(2_048));
+const LineageId = Schema.String.check(Schema.isPattern(/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/));
+const Sha1Hex = Schema.String.check(Schema.isPattern(/^[0-9a-f]{40}$/));
+const bounded = <S extends Schema.Top>(item: S) =>
+  Schema.Array(item).check(Schema.isMaxLength(256));
+
+export const LineageStatus = Schema.Literals([
+  "planned",
+  "running",
+  "done",
+  "failed",
+  "approved",
+  "superseded",
+]);
+export type LineageStatus = typeof LineageStatus.Type;
+
+export const LineageFileRef = Schema.Struct({ path: LineageText, sha1: Sha1Hex });
+export type LineageFileRef = typeof LineageFileRef.Type;
+
+export const LineageOutput = Schema.Union([
+  LineageFileRef,
+  Schema.Struct({ assetId: LineageText }),
+]);
+export type LineageOutput = typeof LineageOutput.Type;
+
+/**
+ * One line of `<repo>/.gamevcs/lineage/<entity>.jsonl`: a pipeline stage of one variant of
+ * an entity changed state. `next` names the stages that should follow once it is done.
+ */
+export const LineageRecord = Schema.Struct({
+  ts: Schema.String,
+  entity: LineageId,
+  pipeline: LineageId,
+  stage: LineageId,
+  variant: LineageId,
+  tool: LineageText,
+  status: LineageStatus,
+  by: LineageText,
+  cfgSha1: Schema.optionalKey(Sha1Hex),
+  params: Schema.optionalKey(
+    Schema.Record(Schema.String, Schema.Union([LineageText, Schema.Number, Schema.Boolean])),
+  ),
+  inputs: bounded(LineageFileRef),
+  outputs: bounded(LineageOutput),
+  thread: Schema.optionalKey(LineageText),
+  checkpoint: Schema.optionalKey(LineageText),
+  next: Schema.optionalKey(bounded(LineageId)),
+  note: Schema.optionalKey(LineageText),
+});
+export type LineageRecord = typeof LineageRecord.Type;
+
+/** The latest record for one (pipeline, stage, variant), with inputs whose file changed since. */
+export const LineageStageState = Schema.Struct({
+  pipeline: Schema.String,
+  stage: Schema.String,
+  variant: Schema.String,
+  status: LineageStatus,
+  ts: Schema.String,
+  by: Schema.String,
+  tool: Schema.String,
+  outputs: Schema.Array(LineageOutput),
+  staleInputs: Schema.Array(Schema.String),
+  thread: Schema.optionalKey(Schema.String),
+  checkpoint: Schema.optionalKey(Schema.String),
+  note: Schema.optionalKey(Schema.String),
+});
+export type LineageStageState = typeof LineageStageState.Type;
+
+export const LineageMissingStage = Schema.Struct({
+  pipeline: Schema.String,
+  stage: Schema.String,
+  variant: Schema.String,
+  after: Schema.String,
+});
+export type LineageMissingStage = typeof LineageMissingStage.Type;
+
+export const LineageEntityState = Schema.Struct({
+  entity: Schema.String,
+  recordCount: Schema.Number,
+  /** Lines that are not valid records, e.g. a half-written line from a crashed writer. */
+  skippedLines: Schema.Number,
+  stages: Schema.Array(LineageStageState),
+  missing: Schema.Array(LineageMissingStage),
+});
+export type LineageEntityState = typeof LineageEntityState.Type;

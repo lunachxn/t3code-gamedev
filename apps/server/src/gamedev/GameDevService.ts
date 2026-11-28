@@ -5,10 +5,16 @@ import type {
   DesignRuleRecord,
   GameDevSnapshot,
   GameVcsRevisionRecord,
+  LineageEntityState,
+  LineageRecord,
   MergeClashRecord,
 } from "@t3tools/gamedev-contracts";
 import {
+  appendLineage,
   buildGameDevSnapshot,
+  listLineageEntities,
+  readLineage,
+  type AppendLineageInput,
   findRulesForPaths,
   recordActiveLeaseTouch,
   recordGameVcsRevision,
@@ -33,7 +39,7 @@ const SNAPSHOT_CACHE_TTL_MS = 15_000;
 export class GameDevServiceError extends Schema.TaggedError<GameDevServiceError>()(
   "GameDevServiceError",
   {
-    code: Schema.Literals(["invalid_workspace", "operation_failed"]),
+    code: Schema.Literals(["invalid_workspace", "invalid_input", "operation_failed"]),
     message: Schema.String,
     cause: Schema.optionalKey(Schema.Defect()),
   },
@@ -101,6 +107,15 @@ export class GameDevService extends Context.Service<
     readonly recordRevision: (
       input: GameDevRecordRevisionInput,
     ) => Effect.Effect<GameVcsRevisionRecord, GameDevServiceError>;
+    readonly appendLineage: (
+      input: GameDevTargetInput & { readonly record: AppendLineageInput },
+    ) => Effect.Effect<LineageRecord, GameDevServiceError>;
+    readonly readLineage: (
+      input: GameDevTargetInput & { readonly entity: string },
+    ) => Effect.Effect<LineageEntityState, GameDevServiceError>;
+    readonly listLineageEntities: (
+      input?: GameDevTargetInput,
+    ) => Effect.Effect<ReadonlyArray<string>, GameDevServiceError>;
   }
 >()("t3/gamedev/GameDevService") {}
 
@@ -324,12 +339,56 @@ export const layer = Layer.effect(
       return record;
     });
 
+    const lineageError =
+      (fallback: string) => (cause: { readonly _tag: string; readonly message: string }) =>
+        new GameDevServiceError({
+          code:
+            cause._tag === "GameVcsInvalidEntityError" || cause._tag === "SchemaError"
+              ? "invalid_input"
+              : "operation_failed",
+          message:
+            cause._tag === "GameVcsInvalidEntityError" || cause._tag === "SchemaError"
+              ? cause.message
+              : fallback,
+          cause,
+        });
+
+    const appendLineageRecord = Effect.fn("GameDevService.appendLineage")(function* (
+      input: GameDevTargetInput & { readonly record: AppendLineageInput },
+    ) {
+      const workspaceRoot = yield* resolveWorkspaceRoot(input);
+      return yield* provideCoreEnv(appendLineage(workspaceRoot, input.record)).pipe(
+        Effect.mapError(lineageError("Failed to append the lineage record.")),
+      );
+    });
+
+    const readLineageState = Effect.fn("GameDevService.readLineage")(function* (
+      input: GameDevTargetInput & { readonly entity: string },
+    ) {
+      const workspaceRoot = yield* resolveWorkspaceRoot(input);
+      return yield* provideCoreEnv(readLineage(workspaceRoot, input.entity)).pipe(
+        Effect.mapError(lineageError("Failed to read the lineage ledger.")),
+      );
+    });
+
+    const listEntities = Effect.fn("GameDevService.listLineageEntities")(function* (
+      input?: GameDevTargetInput,
+    ) {
+      const workspaceRoot = yield* resolveWorkspaceRoot(input);
+      return yield* provideCoreEnv(listLineageEntities(workspaceRoot)).pipe(
+        Effect.mapError(lineageError("Failed to list lineage entities.")),
+      );
+    });
+
     return GameDevService.of({
       snapshot,
       rulesForPaths,
       whoIsTouching,
       recordLeaseTouch,
       recordRevision,
+      appendLineage: appendLineageRecord,
+      readLineage: readLineageState,
+      listLineageEntities: listEntities,
     });
   }),
 ).pipe(Layer.provide(Layer.merge(Digest.layerWebCrypto, SecureRandom.layerWebCrypto)));

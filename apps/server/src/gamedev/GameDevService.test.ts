@@ -50,9 +50,18 @@ describe("GameDevService", () => {
                 ],
               }),
             );
+            yield* fs.makeDirectory(path.join(dir, ".gamevcs/rules"), { recursive: true });
             yield* fs.writeFileString(
-              path.join(dir, "AGENTS.md"),
-              "Render-Prepare / FastCluster Guard\n",
+              path.join(dir, ".gamevcs/rules/perf.json"),
+              JSON.stringify({
+                id: "perf-render-prepare-guard",
+                version: "v1",
+                title: "No per-frame render writes",
+                tier: "floor_blocker",
+                appliesTo: ["src/**/*.luau"],
+                summary: "Set render properties once on spawn.",
+                sourcePath: "AGENTS.md",
+              }),
             );
 
             yield* Effect.gen(function* () {
@@ -81,6 +90,28 @@ describe("GameDevService", () => {
               const snap2 = yield* service.snapshot();
               expect(snap2.stats.activeLeases).toBe(1);
               expect(snap2.stats.casRevisionCount).toBe(1);
+
+              yield* service.appendLineage({
+                record: {
+                  entity: "vfx.sunyata_slash",
+                  pipeline: "flipbook",
+                  stage: "render",
+                  variant: "base",
+                  tool: "vfx-forge",
+                  status: "done",
+                  by: "gemini-4-neon",
+                  inputs: [],
+                  outputs: [],
+                  next: ["upload"],
+                },
+              });
+              const lineage = yield* service.readLineage({ entity: "vfx.sunyata_slash" });
+              expect(lineage.missing.map((m) => m.stage)).toEqual(["upload"]);
+              expect(yield* service.listLineageEntities()).toEqual(["vfx.sunyata_slash"]);
+              const badEntity = yield* service
+                .readLineage({ entity: "../escape" })
+                .pipe(Effect.flip);
+              expect(badEntity.code).toBe("invalid_input");
 
               const denied = yield* service.snapshot({ cwd: "/tmp" }).pipe(Effect.flip);
               expect(denied.code).toBe("invalid_workspace");

@@ -7,7 +7,7 @@ import { GameDevToolkit } from "./tools.ts";
 
 const mapGameDevError = (error: GameDevService.GameDevServiceError) =>
   new OrchestratorMcpFailure({
-    code: error.code === "invalid_workspace" ? "invalid_request" : "orchestration_error",
+    code: error.code === "operation_failed" ? "orchestration_error" : "invalid_request",
     message: error.message,
   });
 
@@ -155,6 +155,42 @@ export const layer = McpToolAccess.toLayer(GameDevToolkit, {
           })
           .pipe(Effect.mapError(mapGameDevError));
       }),
+  ),
+  gamedev_lineage_append: McpToolAccess.writesEnvironment(
+    ({ projectId, cwd, by, inputs, outputs, ...record }, check) =>
+      Effect.gen(function* () {
+        yield* check;
+        const scope = yield* McpInvocationContext.McpInvocationContext;
+        const service = yield* GameDevService.GameDevService;
+        return yield* service
+          .appendLineage({
+            projectId,
+            cwd,
+            record: {
+              ...record,
+              by: by ?? "agent",
+              inputs: inputs ?? [],
+              outputs: outputs ?? [],
+              ...(scope.thread ? { thread: scope.thread.threadId } : {}),
+            },
+          })
+          .pipe(Effect.mapError(mapGameDevError));
+      }),
+  ),
+  gamedev_lineage_read: McpToolAccess.reads(({ projectId, cwd, entity }) =>
+    Effect.gen(function* () {
+      const service = yield* GameDevService.GameDevService;
+      if (entity === undefined) {
+        const entities = yield* service
+          .listLineageEntities({ projectId, cwd })
+          .pipe(Effect.mapError(mapGameDevError));
+        return { entities };
+      }
+      const state = yield* service
+        .readLineage({ projectId, cwd, entity })
+        .pipe(Effect.mapError(mapGameDevError));
+      return { state };
+    }),
   ),
   gamedev_rules_for_paths: McpToolAccess.reads(({ projectId, cwd, paths }) =>
     Effect.gen(function* () {

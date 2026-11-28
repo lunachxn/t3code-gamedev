@@ -11,3 +11,10 @@ export {
   recordGameVcsRevision,
   storeCasBlob,
 } from "./cas.ts";
+export {
+  appendLineage,
+  GameVcsInvalidEntityError,
+  listLineageEntities,
+  readLineage,
+  type AppendLineageInput,
+} from "./lineage.ts";

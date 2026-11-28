@@ -1,6 +1,9 @@
 {
   "name": "@t3tools/gamedev-core",
   "private": true,
+  "bin": {
+    "gamevcs-append": "./bin/gamevcs-append.mjs"
+  },
   "type": "module",
   "exports": {
     ".": {

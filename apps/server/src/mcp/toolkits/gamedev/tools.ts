@@ -8,6 +8,8 @@ import {
   GameAssetRecord,
   GameVcsRevisionRecord,
   GameVcsStage,
+  LineageEntityState,
+  LineageRecord,
   MergeClashRecord,
   PlanGapRecord,
 } from "@t3tools/gamedev-contracts";
@@ -170,6 +172,40 @@ const GameDevRulesForPathsTool = Tool.make("gamedev_rules_for_paths", {
   .annotate(Tool.Readonly, true)
   .annotate(Tool.Destructive, false);
 
+const GameDevLineageAppendTool = Tool.make("gamedev_lineage_append", {
+  ...shared,
+  description:
+    "Record a pipeline step for a game entity (bake, retime, upload, register…) in its lineage ledger. Call it when a step starts, finishes or fails, with input/output sha1s and the `next` stages, so a later thread can see what was done and what is left.",
+  parameters: Schema.Struct({
+    projectId: Schema.optionalKey(Schema.String),
+    cwd: Schema.optionalKey(Schema.String),
+    ...LineageRecord.mapFields(({ ts: _ts, thread: _thread, by, inputs, outputs, ...rest }) => ({
+      ...rest,
+      by: Schema.optionalKey(by),
+      inputs: Schema.optionalKey(inputs),
+      outputs: Schema.optionalKey(outputs),
+    })).fields,
+  }),
+  success: LineageRecord,
+}).annotate(Tool.Destructive, false);
+
+const GameDevLineageReadTool = Tool.make("gamedev_lineage_read", {
+  ...shared,
+  description:
+    "Read a game entity's pipeline state: latest status per pipeline, stage and variant, its outputs, inputs changed since, and `missing` stages nobody has recorded. Read it before redoing pipeline work. Without `entity`, list the entities that have a ledger.",
+  parameters: Schema.Struct({
+    projectId: Schema.optionalKey(Schema.String),
+    cwd: Schema.optionalKey(Schema.String),
+    entity: Schema.optionalKey(Schema.String),
+  }),
+  success: Schema.Struct({
+    entities: Schema.optionalKey(Schema.Array(Schema.String)),
+    state: Schema.optionalKey(LineageEntityState),
+  }),
+})
+  .annotate(Tool.Readonly, true)
+  .annotate(Tool.Destructive, false);
+
 export const GameDevToolkit = Toolkit.make(
   GameDevSnapshotTool,
   GameDevAssetSearchTool,
@@ -178,4 +214,6 @@ export const GameDevToolkit = Toolkit.make(
   GameDevRecordTouchTool,
   GameDevRecordAssetRevisionTool,
   GameDevRulesForPathsTool,
+  GameDevLineageAppendTool,
+  GameDevLineageReadTool,
 );
