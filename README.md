@@ -1,10 +1,32 @@
+# Forge Studio (Game-Dev Fork of T3 Code)
+
+> **Unofficial MIT Fork (`TRADEMARK.md` notice):** Forge Studio is an independent game-development fork based on the MIT-licensed [T3 Code](https://github.com/pingdotgg/t3code) codebase. It is not affiliated with, endorsed by, or maintained by Ping Labs / T3 Tools.
+>
+> **Side-by-side isolation:** Forge Studio defaults to port **`4773`** (dev server **`14773`**, dev web **`6733`**) and stores state under **`~/.forge-studio`** so it runs cleanly alongside an official T3 Code installation (`~/.t3`, port `3773`).
+
+## Game-Dev Capabilities
+
+- **Forge Studio Spatial Director (`/forge`)**: 4-tile spatial workspace with live Blueprint Constellation & Plan-Gap Radar, Adaptive Asset Viewport, Unified Asset Vault with Storage Homes & cross-repo model notes, and Active Worktree / Advisory Lease / `git merge-tree` Clash Radar.
+- **GameVCS (`packages/gamedev-core`)**: Local SHA-256 Content-Addressed Store (`.gamevcs/objects/sha256/`), append-only asset revision journals (`.gamevcs/revisions.jsonl`), strict `local: true` store-kit license isolation, passive TTL leases (`.gamevcs/leases.jsonl`), and path-scoped Design Handbook rules.
+- **Cross-Provider GameDev MCP Toolkit (`gamedev_*`)**: Shared across Claude, Gemini, Codex, Pi, Cursor, and Antigravity (`gamedev_snapshot`, `gamedev_asset_search`, `gamedev_asset_inspect`, `gamedev_who_is_touching`, `gamedev_record_touch`, `gamedev_record_asset_revision`, `gamedev_rules_for_paths`).
+- **Master Architecture Plan & Interactive Mockups**: See [`docs/gamedev/MASTER_PLAN.md`](./docs/gamedev/MASTER_PLAN.md) and [`docs/gamedev/mockup-full-app.html`](./docs/gamedev/mockup-full-app.html).
+
+```bash
+# Run side-by-side with official T3 Code (uses ~/.forge-studio and ports 14773 / 6733)
+vp run dev
+```
+
+---
+
+## Upstream Base (T3 Code)
+
 <p align="center">
   <a href="https://t3.codes">
     <img src="./assets/prod/t3-black-web-icon-192x192.png" width="80" height="80" alt="T3 Code logo" />
   </a>
 </p>
 
-<h1 align="center">T3 Code</h1>
+<h2 align="center">T3 Code</h2>
 
 <p align="center">The open-source control plane for coding agents.</p>
 

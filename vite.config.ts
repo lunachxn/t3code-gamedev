@@ -689,6 +689,17 @@ export default defineConfig({
           "t3code/no-mobile-uniwind-theme-escape-hatches": ["error", { allowUniwindTheme: true }],
         },
       },
+      {
+        // Forge Studio prototype UI still uses the mockup palette and English copy.
+        // Remove once it moves to theme tokens and <T>.
+        files: ["apps/web/src/gamedev/**"],
+        rules: {
+          "shadcn/no-raw-colors": "off",
+          "shadcn/no-arbitrary-values": "off",
+          "shadcn/no-restyle": "off",
+          "t3code/no-untranslated-copy": "off",
+        },
+      },
     ],
     options: {
       reportUnusedDisableDirectives: "error",
