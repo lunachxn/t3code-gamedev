@@ -17,6 +17,7 @@ import {
   hydratePosixHome,
   refreshPathFromLoginShell,
   refreshWindowsPath,
+  resolveBaseDir,
 } from "./os-jank.ts";
 
 vi.mock("node:child_process", { spy: true });
@@ -278,4 +279,15 @@ effectIt.effect("adds a directory an installer wrote to the registry after launc
 
     assert.deepEqual(env, { PATH: `C:\\Tools;C:\\Windows;${installed}` });
   }),
+);
+
+effectIt.effect("resolveBaseDir ignores T3 Code's home and uses Forge Studio's", () =>
+  Effect.gen(function* () {
+    assert.equal(yield* resolveBaseDir("/home/u/.t3"), "/home/u/.forge-studio");
+    assert.equal(yield* resolveBaseDir("~/.t3/userdata"), "/home/u/.forge-studio");
+    assert.equal(yield* resolveBaseDir("/home/u/elsewhere"), "/home/u/elsewhere");
+  }).pipe(
+    Effect.provideService(HostProcess.HomeDirectory, "/home/u"),
+    Effect.provide(NodeServices.layer),
+  ),
 );

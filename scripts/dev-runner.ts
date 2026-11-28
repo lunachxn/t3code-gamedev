@@ -5,7 +5,11 @@ import * as NodeOS from "node:os";
 import * as NodeRuntime from "@effect/platform-node/NodeRuntime";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as NetService from "@t3tools/shared/Net";
-import { resolveGitWorktreePath, resolveWorktreeT3Home } from "@t3tools/shared/devHome";
+import {
+  isOfficialT3Home,
+  resolveGitWorktreePath,
+  resolveWorktreeT3Home,
+} from "@t3tools/shared/devHome";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { resolveSpawnCommand } from "@t3tools/shared/shell";
 import * as Config from "effect/Config";
@@ -786,10 +790,17 @@ export const runDevRunnerWithInput = Effect.fn("dev-runner.runDevRunnerWithInput
   // Trim before choosing: `--home-dir ""` is not a selection, and treating it
   // as one would skip the worktree default and land on the shared home —
   // exactly the outcome this precedence exists to prevent.
-  const resolvedT3Home =
+  const requestedT3Home =
     (input.t3Home?.trim() || undefined) ??
     worktreeHome ??
     (hostEnvironment.T3CODE_HOME?.trim() || undefined);
+  const resolvedT3Home =
+    requestedT3Home !== undefined && isOfficialT3Home(requestedT3Home, NodeOS.homedir())
+      ? undefined
+      : requestedT3Home;
+  if (requestedT3Home !== undefined && resolvedT3Home === undefined) {
+    yield* Effect.logWarning(`[dev-runner] ignoring ${requestedT3Home}: it is T3 Code's home`);
+  }
   const env = yield* createDevRunnerEnv({
     mode: input.mode,
     baseEnv: hostEnvironment,

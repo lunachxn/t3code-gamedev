@@ -312,7 +312,10 @@ export const layer = Layer.effect(
           (cause) =>
             new GameDevServiceError({
               code: "operation_failed",
-              message: "Failed to record GameVCS asset revision.",
+              message:
+                cause._tag === "GameVcsMissingBlobError"
+                  ? cause.message
+                  : "Failed to record GameVCS asset revision.",
               cause,
             }),
         ),

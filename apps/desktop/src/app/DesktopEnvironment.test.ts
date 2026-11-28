@@ -72,4 +72,12 @@ describe("DesktopEnvironment", () => {
       assert.equal(production.stateDir, "/Users/alice/.forge-studio/userdata");
     }),
   );
+
+  it.effect("ignores a T3CODE_HOME inherited from T3 Code", () =>
+    Effect.gen(function* () {
+      const environment = yield* makeEnvironment({}, { T3CODE_HOME: "/Users/alice/.t3" });
+
+      assert.equal(environment.stateDir, "/Users/alice/.forge-studio/userdata");
+    }),
+  );
 });

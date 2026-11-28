@@ -1,3 +1,4 @@
+import { isOfficialT3Home } from "@t3tools/shared/devHome";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import {
   buildEnvironmentCaptureCommand,
@@ -275,8 +276,15 @@ export const expandHomePath = Effect.fn(function* (input: string) {
 
 export const resolveBaseDir = Effect.fn(function* (raw: string | undefined) {
   const { join, resolve } = yield* Path.Path;
+  const home = yield* HostProcess.HomeDirectory;
+  const fallback = join(home, ".forge-studio");
   if (!raw || raw.trim().length === 0) {
-    return join(yield* HostProcess.HomeDirectory, ".forge-studio");
+    return fallback;
   }
-  return resolve(yield* expandHomePath(raw.trim()));
+  const resolved = resolve(yield* expandHomePath(raw.trim()));
+  if (isOfficialT3Home(resolved, home)) {
+    yield* Effect.logWarning(`Ignoring ${resolved}: it is T3 Code's home. Using ${fallback}.`);
+    return fallback;
+  }
+  return resolved;
 });

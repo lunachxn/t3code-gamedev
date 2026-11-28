@@ -175,6 +175,7 @@ const make = Effect.fn("desktop.environment.make")(function* (
   const displayName = branding.displayName;
   const stateDir = resolveDesktopStateDir({
     baseDir,
+    homeDirectory,
     isDevelopment,
     joinPath: path.join,
     t3Home: config.t3Home,

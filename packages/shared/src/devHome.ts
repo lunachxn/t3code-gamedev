@@ -1,5 +1,7 @@
 /** Worktrees use isolated .t3 state; ambient T3CODE_HOME could otherwise select the live userdata database. */
 
+import * as NodePath from "node:path";
+
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
@@ -64,3 +66,15 @@ export const resolveWorktreeT3Home = Effect.fn("devHome.resolveWorktreeT3Home")(
   const path = yield* Path.Path;
   return path.join(worktreePath, ".t3");
 });
+
+/**
+ * Forge Studio shares T3 Code's `T3CODE_HOME` name, so a value inherited from a
+ * T3 Code process would open its live database. Callers treat such a home as unset.
+ */
+export function isOfficialT3Home(candidate: string, homeDirectory: string): boolean {
+  const relative = NodePath.relative(
+    NodePath.resolve(homeDirectory, ".t3"),
+    NodePath.resolve(homeDirectory, candidate),
+  );
+  return relative === "" || (!relative.startsWith("..") && !NodePath.isAbsolute(relative));
+}

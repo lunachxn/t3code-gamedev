@@ -6,7 +6,7 @@ import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import * as Effect from "effect/Effect";
 
-import { resolveGitWorktreePath, resolveWorktreeT3Home } from "./devHome.ts";
+import { isOfficialT3Home, resolveGitWorktreePath, resolveWorktreeT3Home } from "./devHome.ts";
 
 const makeRepo = (
   kind:
@@ -80,4 +80,15 @@ describe("resolveWorktreeT3Home", () => {
       assert.isFalse(NodeFS.existsSync(home ?? ""));
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
+});
+
+describe("isOfficialT3Home", () => {
+  it("matches T3 Code's home and anything inside it, not lookalikes", () => {
+    assert.isTrue(isOfficialT3Home("/home/u/.t3", "/home/u"));
+    assert.isTrue(isOfficialT3Home("/home/u/.t3/", "/home/u"));
+    assert.isTrue(isOfficialT3Home("/home/u/.t3/userdata", "/home/u"));
+    assert.isFalse(isOfficialT3Home("/home/u/.t3-forge", "/home/u"));
+    assert.isFalse(isOfficialT3Home("/home/u/.forge-studio", "/home/u"));
+    assert.isFalse(isOfficialT3Home("/repo/worktree/.t3", "/home/u"));
+  });
 });

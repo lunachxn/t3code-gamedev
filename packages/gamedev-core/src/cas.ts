@@ -9,8 +9,24 @@ import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 
+import { withAppendLock } from "./appendLock.ts";
+
 const GAMEVCS_DIR = ".gamevcs";
 const REVISIONS_FILE = "revisions.jsonl";
+
+const SHA256_HEX = /^[0-9a-f]{64}$/;
+
+export class GameVcsMissingBlobError extends Schema.TaggedError<GameVcsMissingBlobError>()(
+  "GameVcsMissingBlobError",
+  { role: Schema.String, sha256: Schema.String },
+) {
+  override get message(): string {
+    return `Blob "${this.role}" (${this.sha256}) is not a stored CAS object.`;
+  }
+}
+
+const casObjectPath = (path: Path.Path, workspaceRoot: string, sha256: string) =>
+  path.join(workspaceRoot, GAMEVCS_DIR, "objects", "sha256", sha256.slice(0, 2), sha256);
 
 const decodeRevisionLine = Schema.decodeUnknownEffect(Schema.fromJsonString(GameVcsRevisionRecord));
 const encodeRevisionLine = Schema.encodeEffect(Schema.fromJsonString(GameVcsRevisionRecord));
@@ -51,14 +67,15 @@ export const storeCasBlob = Effect.fn("gamedev.cas.storeCasBlob")(function* (
   const bytes = typeof data === "string" ? new TextEncoder().encode(data) : data;
   const hashBytes = yield* digest.digest(Digest.sha256, bytes);
   const sha256 = Hex.encode(hashBytes);
-  const prefix = sha256.slice(0, 2);
-  const dir = path.join(workspaceRoot, GAMEVCS_DIR, "objects", "sha256", prefix);
-  const objectPath = path.join(dir, sha256);
+  const objectPath = casObjectPath(path, workspaceRoot, sha256);
 
-  yield* fs.makeDirectory(dir, { recursive: true });
-  const exists = yield* fs.exists(objectPath);
-  if (!exists) {
-    yield* fs.writeFile(objectPath, bytes);
+  yield* fs.makeDirectory(path.dirname(objectPath), { recursive: true });
+  if (!(yield* fs.exists(objectPath))) {
+    // Write then rename, so a reader never sees a half-written object under its final name.
+    const random = yield* SecureRandom.SecureRandom;
+    const tempPath = `${objectPath}.tmp-${(yield* random.uuidV4()).slice(0, 8)}`;
+    yield* fs.writeFile(tempPath, bytes);
+    yield* fs.rename(tempPath, objectPath);
   }
   return {
     sha256,
@@ -99,33 +116,48 @@ export const recordGameVcsRevision = Effect.fn("gamedev.cas.recordRevision")(fun
   const path = yield* Path.Path;
   const random = yield* SecureRandom.SecureRandom;
 
-  const existing = yield* listGameVcsRevisions(workspaceRoot, input.assetId);
-  const nextRev = existing.reduce((max, row) => Math.max(max, row.assetRev), 0) + 1;
-  const now = yield* DateTime.now;
-  const nowIso = DateTime.formatIso(now);
-  const suffix = (yield* random.uuidV4()).replaceAll("-", "").slice(0, 8);
+  for (const [role, sha256] of Object.entries(input.blobHashes ?? {})) {
+    if (
+      !SHA256_HEX.test(sha256) ||
+      !(yield* fs.exists(casObjectPath(path, workspaceRoot, sha256)))
+    ) {
+      return yield* new GameVcsMissingBlobError({ role, sha256 });
+    }
+  }
 
-  const record: GameVcsRevisionRecord = {
-    revId: `rev_${now.epochMilliseconds.toString(36)}_${suffix}`,
-    assetId: input.assetId,
-    assetRev: nextRev,
-    stage: input.stage,
-    createdAt: nowIso,
-    ...(input.authorModel !== undefined ? { authorModel: input.authorModel } : {}),
-    ...(input.threadId !== undefined ? { threadId: input.threadId } : {}),
-    ...(input.gitCommitSha !== undefined ? { gitCommitSha: input.gitCommitSha } : {}),
-    ...(input.tripoProjectId !== undefined ? { tripoProjectId: input.tripoProjectId } : {}),
-    ...(input.mayaApprovalToken !== undefined
-      ? { mayaApprovalToken: input.mayaApprovalToken }
-      : {}),
-    localOnlyLicense: input.localOnlyLicense ?? false,
-    ...(input.note !== undefined ? { note: input.note } : {}),
-    blobHashes: { ...input.blobHashes },
-  };
-
-  const encoded = yield* encodeRevisionLine(record);
   const dir = path.join(workspaceRoot, GAMEVCS_DIR);
+  const filePath = path.join(dir, REVISIONS_FILE);
   yield* fs.makeDirectory(dir, { recursive: true });
-  yield* fs.writeFileString(path.join(dir, REVISIONS_FILE), `${encoded}\n`, { flag: "a" });
-  return record;
+  return yield* withAppendLock(
+    filePath,
+    Effect.gen(function* () {
+      const existing = yield* listGameVcsRevisions(workspaceRoot, input.assetId);
+      const nextRev = existing.reduce((max, row) => Math.max(max, row.assetRev), 0) + 1;
+      const now = yield* DateTime.now;
+      const nowIso = DateTime.formatIso(now);
+      const suffix = (yield* random.uuidV4()).replaceAll("-", "").slice(0, 8);
+
+      const record: GameVcsRevisionRecord = {
+        revId: `rev_${now.epochMilliseconds.toString(36)}_${suffix}`,
+        assetId: input.assetId,
+        assetRev: nextRev,
+        stage: input.stage,
+        createdAt: nowIso,
+        ...(input.authorModel !== undefined ? { authorModel: input.authorModel } : {}),
+        ...(input.threadId !== undefined ? { threadId: input.threadId } : {}),
+        ...(input.gitCommitSha !== undefined ? { gitCommitSha: input.gitCommitSha } : {}),
+        ...(input.tripoProjectId !== undefined ? { tripoProjectId: input.tripoProjectId } : {}),
+        ...(input.mayaApprovalToken !== undefined
+          ? { mayaApprovalToken: input.mayaApprovalToken }
+          : {}),
+        localOnlyLicense: input.localOnlyLicense ?? false,
+        ...(input.note !== undefined ? { note: input.note } : {}),
+        blobHashes: { ...input.blobHashes },
+      };
+
+      const encoded = yield* encodeRevisionLine(record);
+      yield* fs.writeFileString(filePath, `${encoded}\n`, { flag: "a" });
+      return record;
+    }),
+  );
 });
